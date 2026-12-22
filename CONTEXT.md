@@ -2,7 +2,7 @@
 author: codex/Codex
 created: '2026-10-04T02:39:35-04:00'
 agent: codex/Codex
-date: '2026-10-07'
+date: '2026-12-22'
 type: project-context
 task: Shared vocabulary and boundaries for Neurobrowser
 status: active
@@ -27,6 +27,7 @@ it delegates modern page execution and rendering to an OS webview.
 | Desktop runtime | `TauriBrowserRuntime`: real OS child webview; Rust controls its lifetime and host requests. |
 | Page snapshot | Compatibility format containing page content and extraction collections; not an accessibility tree. |
 | Observation | `PageObservation`: source URL, bounded text/links/tables, scoped targets, omissions and runtime capabilities. No raw HTML or field values. |
+| Getaway clip | A reviewed copy of a public venue title, HTTPS source with query and fragment removed, optional short excerpt and observation time. The assistant’s Page evidence and actions panel checks the same tab and document before copying. Only a separate paste and review in Getaway can add an idea. An optional Vite build setting `VITE_GETAWAY_INBOX_URL` adds an Open shared inbox button for a public HTTPS path without credentials, query or fragment. The address is visible in the built app. Clipboard review works without it. |
 | Document stamp | Runtime ID, per-document random ID and revision. Navigation creates a new document; relevant DOM, URL or field changes invalidate reviewed state. |
 | Scoped target | A runtime-issued reference to one observed DOM node. Node identity and relevant state are checked in the same JavaScript turn as dispatch. |
 | Proposal | A registered tool call routed through `ReActAgent::propose_tool_with_policy`; human and agent clients share this route. |
@@ -53,6 +54,7 @@ it delegates modern page execution and rendering to an OS webview.
 - `src-tauri/src/main.rs`: trusted control IPC, policy leases, pending human approvals and memory capture.
 - `src-tauri/src/assistant.rs`: reply-only provider requests with local cancellation. No tools execute, and no page is shared by default.
 - `src-tauri/src/EvidencePanel.jsx`: human evidence and explicit tool proposals; no browser authority in React.
+- `src-tauri/src/GetawayClip.jsx` and `getawayClip.js`: the `getaway.clip.v1` preview and clipboard transfer. Opening a configured shared inbox in a new tab sends no clip data. The browser never submits the idea itself.
 - `crates/neuro-memory/`: persistent page memory, distinct from transient run events and grants.
 
 ## Stable decisions and verification

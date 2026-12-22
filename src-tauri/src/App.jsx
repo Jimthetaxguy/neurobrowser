@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyPresentedRun, presentAgentRun } from "./agentRunPresentation.js";
 import { EvidencePanel } from "./EvidencePanel.jsx";
+import { configuredInbox } from "./getawayClip.js";
 import { writeClipboardText } from "./contextCopy.js";
 import { applyDownloadUpdate, downloadProgressText } from "./downloads.js";
 import { isBlankDocument } from "./historySuggestions.js";
@@ -517,6 +518,8 @@ function Header({
     </header>
   );
 }
+
+const GETAWAY_INBOX = configuredInbox(import.meta.env.VITE_GETAWAY_INBOX_URL);
 
 export default function App({ adapter, lane }) {
   const compact = lane === "appkit";
@@ -1562,7 +1565,13 @@ export default function App({ adapter, lane }) {
           ready={runtimeState === "ready"}
           includePage={includePage} setIncludePage={setIncludePage}
           onClose={() => setAssistantOpen(false)} onStop={stopAssistant}
-          evidencePanel={<EvidencePanel adapter={adapter} sessionId={sessionId} pageId={currentPageId} pageUrl={snapshot?.url} onRun={presentProposal} />}
+          evidencePanel={<EvidencePanel
+            adapter={adapter} sessionId={sessionId} pageId={currentPageId} pageUrl={snapshot?.url}
+            onRun={presentProposal} loading={activeLoading}
+            onOpenInbox={GETAWAY_INBOX
+              ? () => enqueuePopup(() => openFromOpener(currentPageId, GETAWAY_INBOX, false))
+              : undefined}
+          />}
           actionEvents={actionEvents}
           messages={messages}
           onCancelApproval={cancelApproval}

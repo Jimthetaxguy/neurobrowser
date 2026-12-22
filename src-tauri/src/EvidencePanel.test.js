@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { act, createElement, StrictMode } from "react";
-import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { createServer } from "vite";
 
@@ -27,7 +26,7 @@ function observed(pageId, revision = 1) {
     targets: [{ id: `target-${pageId}`, role: "button", label: "Dispatch", tag: "button", disabled: false, sensitive: false, destination: null }],
   };
 }
-async function withPanel(check, { observation, dispatch, cancel, strict = false } = {}) {
+async function withPanel(check, { observation, dispatch, cancel, onOpenInbox, strict = false } = {}) {
   const dom = new JSDOM("<div id='root'></div>", { url: "https://shell.example" });
   const previous = new Map();
   for (const [key, value] of Object.entries({ window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })) {
@@ -51,10 +50,12 @@ async function withPanel(check, { observation, dispatch, cancel, strict = false 
       return { run_id: runId, status: "cancelled", final_response: "Prior-page approval cancelled.", events: [] };
     },
   };
+  // React chooses its input and selection event support at import time.
+  const { createRoot } = await import("react-dom/client");
   const root = createRoot(document.getElementById("root"));
   const render = async pageId => {
     const panel = createElement(EvidencePanel, {
-      adapter, sessionId: "session", pageId, pageUrl: `https://page${pageId}.example`,
+      adapter, onOpenInbox, sessionId: "session", pageId, pageUrl: `https://page${pageId}.example`,
       onRun: async (...args) => { results.push(args); },
     });
     await act(async () => { root.render(strict ? createElement(StrictMode, null, panel) : panel); });
@@ -197,4 +198,94 @@ test("a failed prior-page cancellation retains the pending run and explains the 
     assert.match(result.final_response, /cancellation failed/i);
     assert.deepEqual(source, { sessionId: "session", pageId: 0, pageUrl: "https://page0.example" });
   }, { dispatch: () => pending.promise, cancel: async () => { throw new Error("Cancellation transport unavailable"); } });
+});
+
+function venue() {
+  return { ...observed(0), title: "Central Café", url: "https://venue.example.org/cafe?utm_source=secret",
+    text: "Hours 10–17. Private note.", collected_at_ms: 1_000_000 };
+}
+
+test("Save to Getaway copies only edited fields and the selected passage, never on preview or cancel", async () => {
+  await withPanel(async ({ refresh, document, calls }) => {
+    const writes = [];
+    window.navigator.clipboard = { writeText: async text => writes.push(JSON.parse(text)) };
+    const click = async selector => act(async () => document.querySelector(selector).click());
+    await refresh();
+    await click(".getaway-save");
+    assert.equal(document.querySelector(".getaway-clip textarea:not([readonly])").value, "");
+    await click(".getaway-controls .btn-secondary");
+    assert.equal(document.querySelector(".getaway-clip"), null);
+    assert.deepEqual(writes, []);
+    await click(".getaway-save");
+    const title = document.querySelector(".getaway-clip input");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(title, "Central coffee shop");
+      title.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    await click(".getaway-clip summary");
+    const field = document.querySelector(".getaway-clip textarea[readonly]");
+    await act(async () => {
+      field.focus();
+      field.setSelectionRange(0, 12);
+      document.dispatchEvent(new window.Event("selectionchange"));
+    });
+    await click(".getaway-clip details button");
+    assert.deepEqual(writes, []);
+    await click(".getaway-clip button[type=submit]");
+    assert.deepEqual(writes, [{ schema: "getaway.clip.v1", title: "Central coffee shop", url: "https://venue.example.org/cafe",
+      excerpt: "Hours 10–17.", checkedAt: new Date(venue().collected_at_ms).toISOString() }]);
+    assert.match(document.querySelector(".getaway-clip [role=status]").textContent, /paste/i);
+    assert.doesNotMatch(document.querySelector(".getaway-controls").textContent, /Open shared inbox/);
+    assert.deepEqual(calls.map(call => call[0]), ["observe", "observe"]);
+  }, { observation: venue });
+});
+
+test("Getaway never copies a stale draft when content changes or the originating tab is retired", async () => {
+  for (const changeTabs of [false, true]) {
+    const pending = deferred();
+    let first = true;
+    await withPanel(async ({ refresh, render, document }) => {
+      const writes = [];
+      window.navigator.clipboard = { writeText: async text => writes.push(text) };
+      await refresh();
+      await act(async () => document.querySelector(".getaway-save").click());
+      await act(async () => document.querySelector(".getaway-clip button[type=submit]").click());
+      if (changeTabs) { await render(1); await render(0); }
+      await act(async () => { pending.resolve(changeTabs ? venue() : { ...venue(), text: "Changed" }); });
+      assert.deepEqual(writes, []);
+      if (changeTabs) assert.equal(document.querySelector(".getaway-clip"), null);
+      else assert.match(document.querySelector(".getaway-clip [role=alert]").textContent, /Refresh/);
+    }, { observation: () => {
+      if (first) { first = false; return venue(); }
+      return pending.promise;
+    } });
+  }
+});
+
+test("the direct Getaway shortcut starts a review and a rejected clipboard never opens the inbox", async () => {
+  await withPanel(async ({ document, calls }) => {
+    window.navigator.clipboard = { writeText: async () => { throw new Error("Denied"); } };
+    await act(async () => document.querySelector(".getaway-save").click());
+    assert.equal(document.querySelector(".getaway-clip input").value, "Central Café");
+    assert.deepEqual(calls.map(call => call[0]), ["observe"]);
+    await act(async () => document.querySelector(".getaway-clip button[type=submit]").click());
+    assert.match(document.querySelector(".getaway-clip [role=alert]").textContent, /clipboard/);
+    assert.equal(document.querySelector(".getaway-clip [role=status]"), null);
+    assert.deepEqual(calls.map(call => call[0]), ["observe", "observe"]);
+  }, { observation: venue });
+});
+
+test("a configured inbox opens only after review, copy and a separate click", async () => {
+  let opened = 0;
+  await withPanel(async ({ document }) => {
+    window.navigator.clipboard = { writeText: async () => {} };
+    await act(async () => document.querySelector(".getaway-save").click());
+    assert.doesNotMatch(document.querySelector(".getaway-controls").textContent, /Open shared inbox/);
+    await act(async () => document.querySelector(".getaway-clip button[type=submit]").click());
+    const open = document.querySelector(".getaway-controls button");
+    assert.match(open.textContent, /Open shared inbox/);
+    assert.equal(opened, 0);
+    await act(async () => open.click());
+    assert.equal(opened, 1);
+  }, { observation: venue, onOpenInbox: () => { opened++; } });
 });

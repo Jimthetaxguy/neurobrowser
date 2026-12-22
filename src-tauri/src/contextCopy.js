@@ -31,9 +31,12 @@ export async function writeClipboardText(text, doc = document) {
   const area = doc.createElement("textarea");
   area.value = text;
   doc.body.appendChild(area);
-  area.select();
-  doc.execCommand("copy");
-  area.remove();
+  try {
+    area.select();
+    if (!doc.execCommand("copy")) throw new Error("Clipboard unavailable");
+  } finally {
+    area.remove();
+  }
 }
 
 /**

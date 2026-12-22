@@ -54,3 +54,11 @@ test("bindContextCopy forwards the shell text", async () => {
   stop();
   assert.equal(handler, null);
 });
+
+test("a denied clipboard fallback removes its text and reports a failure", async () => {
+  const dom = new JSDOM("<!doctype html><body></body>");
+  dom.window.document.execCommand = () => false;
+  await assert.rejects(() => writeClipboardText("private", dom.window.document), /Clipboard unavailable/);
+  assert.equal(dom.window.document.querySelector("textarea"), null);
+  dom.window.close();
+});
